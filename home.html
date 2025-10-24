@@ -108,11 +108,12 @@
 
   <script src="assets/js/main.js"></script>
 
-  <!-- SCRIPT LOGIKA SISTEM -->
+  <!-- SCRIPT LOGIKA SISTEM (DIUPDATE: support stop/reset segera) -->
   <script>
     const powerBtn = document.getElementById("power-btn");
     const statusText = document.getElementById("statusText");
     const judulBerat = document.getElementById("judulBerat");
+    const beratTotalEl = document.getElementById("beratTotal");
     const bahanList = [
       document.getElementById("bahan1"),
       document.getElementById("bahan2"),
@@ -120,54 +121,128 @@
       document.getElementById("bahan4"),
       document.getElementById("bahan5")
     ];
-    let isRunning = false;
 
-    powerBtn.addEventListener("click", async () => {
-      if (isRunning) {
+    // Kontrol status
+    let isRunning = false;     // true ketika proses sedang berjalan
+    // note: kita gunakan isRunning juga sebagai flag untuk membatalkan delay yang sedang berjalan
+
+    powerBtn.addEventListener("click", () => {
+      if (!isRunning) {
+        startSequence();
+      } else {
+        // jika sedang berjalan -> hentikan & reset segera
         resetSystem();
-        return;
       }
+    });
+
+    async function startSequence() {
+      // pastikan reset bersih sebelum mulai
+      resetVisuals();
 
       isRunning = true;
       powerBtn.classList.remove("off");
       powerBtn.classList.add("on");
+
+      // 1) Sistem mulai (2 detik)
       statusText.textContent = "Sistem mulai";
+      // tetap tampil berat total
       judulBerat.textContent = "Berat Total";
+      beratTotalEl.textContent = "5 kg";
+      try {
+        await interruptibleDelay(2000);
 
-      await delay(2000);
-      statusText.textContent = "Pengeringan";
-      await delay(5000);
+        // 2) Pengeringan (5 detik)
+        if (!isRunning) throw 'stopped';
+        statusText.textContent = "Pengeringan";
+        await interruptibleDelay(5000);
 
-      statusText.textContent = "Penuangan bahan";
-      await delay(5000);
+        // 3) Penuangan bahan (tunggu 5 detik sebelum mulai centang)
+        if (!isRunning) throw 'stopped';
+        statusText.textContent = "Penuangan bahan";
+        await interruptibleDelay(5000);
 
-      for (let i = 0; i < bahanList.length; i++) {
-        bahanList[i].innerHTML = bahanList[i].innerHTML.split('✅')[0] + ' ✅';
-        await delay(2000);
+        // 4) Centang tiap bahan (2 detik antar bahan)
+        if (!isRunning) throw 'stopped';
+        for (let i = 0; i < bahanList.length; i++) {
+          if (!isRunning) throw 'stopped';
+          // tambahkan centang tanpa merubah struktur lain (append)
+          // kita tambahkan elemen span kecil agar mudah dihilangkan saat reset
+          let mark = bahanList[i].querySelector('.__tick');
+          if (!mark) {
+            mark = document.createElement('span');
+            mark.className = '__tick';
+            mark.style.marginLeft = '8px';
+            mark.textContent = ' ✅';
+            bahanList[i].appendChild(mark);
+          }
+          await interruptibleDelay(2000);
+        }
+
+        // 5) Semua bahan tercentang -> Pengadukan (ganti judul berat)
+        if (!isRunning) throw 'stopped';
+        judulBerat.textContent = "Pengadukan";
+        beratTotalEl.textContent = "Sedang Berjalan...";
+        statusText.textContent = "Pengadukan";
+        await interruptibleDelay(5000);
+
+        // 6) Selesai
+        if (!isRunning) throw 'stopped';
+        statusText.textContent = "Sistem selesai ✅";
+        beratTotalEl.textContent = "Selesai";
+        // tetap dalam keadaan selesai sampai user tekan power untuk reset
+      } catch (e) {
+        // jika dihentikan (stopped) kita hanya keluar dan sudah di-reset oleh resetSystem()
+        // console.log('Sequence stopped:', e);
+      } finally {
+        // sequence berakhir (baik selesai maupun dihentikan)
+        isRunning = (statusText.textContent === "Sistem selesai ✅"); 
+        // jika selesai set isRunning true agar tombol OFF harus ditekan untuk reset,
+        // tapi kita ingin agar user tetap perlu menekan power lagi untuk reset.
+        // Namun untuk konsistensi, kita biarkan isRunning = true saat selesai sehingga
+        // menekan power akan memicu reset; jika kamu mau auto-reset setelah selesai, ubah di sini.
       }
-
-      judulBerat.textContent = "Pengadukan";
-      statusText.textContent = "Pengadukan";
-      await delay(5000);
-
-      statusText.textContent = "Sistem selesai ✅";
-      judulBerat.textContent = "Sistem selesai";
-    });
-
-    function resetSystem() {
-      isRunning = false;
-      powerBtn.classList.remove("on");
-      powerBtn.classList.add("off");
-      statusText.textContent = "-";
-      judulBerat.textContent = "Berat Total";
-
-      bahanList.forEach(bahan => {
-        bahan.innerHTML = bahan.innerHTML.split('✅')[0]; // hapus tanda centang
-      });
     }
 
-    function delay(ms) {
-      return new Promise(resolve => setTimeout(resolve, ms));
+    function resetVisuals() {
+      // hapus centang yang dibuat (elemen dengan class __tick)
+      bahanList.forEach(b => {
+        const tick = b.querySelector('.__tick');
+        if (tick) tick.remove();
+      });
+
+      // restore judul & berat
+      judulBerat.textContent = "Berat Total";
+      beratTotalEl.textContent = "5 kg";
+      statusText.textContent = "-";
+    }
+
+    function resetSystem() {
+      // hentikan proses berjalan
+      isRunning = false;
+
+      // ubah tombol
+      powerBtn.classList.remove("on");
+      powerBtn.classList.add("off");
+
+      // reset tampilan
+      resetVisuals();
+    }
+
+    // Delay yang dapat dibatalkan: memeriksa isRunning setiap 100ms
+    function interruptibleDelay(ms) {
+      const step = 100;
+      let elapsed = 0;
+      return new Promise((resolve, reject) => {
+        function tick() {
+          if (!isRunning) {
+            return reject('stopped');
+          }
+          elapsed += step;
+          if (elapsed >= ms) return resolve();
+          setTimeout(tick, step);
+        }
+        setTimeout(tick, step);
+      });
     }
   </script>
 
